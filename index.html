@@ -114,120 +114,112 @@ const ctx = canvas.getContext('2d');
 const WORD = "длятебя";
 const W = 440;
 const H = 440;
-const COLS = 88;
-const ROWS = 62;
-const CELL_W = W / COLS;
-const CELL_H = H / ROWS;
-
 canvas.width = W;
 canvas.height = H;
+
+// Параметры сетки символов (ASCII-эффект)
+const COLS = 88;
+const ROWS = 64;
+const CW = W / COLS;
+const CH = H / ROWS;
+
+// Скрытый холст, на котором мы рисуем настоящую плавную форму розы с тенями
+const off = document.createElement('canvas');
+off.width = COLS;
+off.height = ROWS;
+const octx = off.getContext('2d');
+
+function drawRoseMask(time) {
+  octx.clearRect(0, 0, COLS, ROWS);
+  octx.save();
+  octx.translate(COLS / 2, ROWS / 2);
+
+  const pulse = 1 + 0.03 * Math.sin(time * 0.9);
+  octx.scale(pulse, pulse * 0.96);
+  octx.rotate(time * 0.14);
+
+  // 28 спиральных лепестков по золотому углу (настоящая геометрия розы)
+  const total = 28;
+  for (let i = total - 1; i >= 0; i--) {
+    const f = i / total; // 0 = центр, 1 = край
+    const angle = i * 2.3999632; // золотой угол 137.5°
+    const dist = 2.2 + f * 17.5;
+    const sizeX = 5.5 + f * 11.5;
+    const sizeY = 4.2 + f * 7.8;
+
+    octx.save();
+    octx.rotate(angle);
+    octx.translate(dist, 0);
+
+    // Градиент лепестка: тёмная глубина у основания, яркая кромка по внешнему краю
+    const grad = octx.createRadialGradient(-sizeX * 0.25, 0, sizeX * 0.1, 0, 0, sizeX);
+    const edgeLight = Math.floor(155 + 100 * f);
+    const baseDark = Math.floor(18 + 30 * f);
+    grad.addColorStop(0.0, `rgb(${baseDark}, 2, 10)`);
+    grad.addColorStop(0.55, `rgb(${Math.floor(edgeLight * 0.62)}, 14, 34)`);
+    grad.addColorStop(0.88, `rgb(${edgeLight}, ${Math.floor(38 + 45 * f)}, ${Math.floor(68 + 45 * f)})`);
+    grad.addColorStop(1.0, `rgb(255, 115, 145)`);
+
+    octx.fillStyle = grad;
+    octx.beginPath();
+    octx.ellipse(0, 0, sizeX * 0.62, sizeY, 0, 0, Math.PI * 2);
+    octx.fill();
+
+    // Тонкая яркая обводка по краю лепестка для идеального контура
+    octx.strokeStyle = `rgba(255, 130, 158, ${0.45 + 0.45 * f})`;
+    octx.lineWidth = 0.85;
+    octx.stroke();
+
+    octx.restore();
+  }
+
+  octx.restore();
+}
 
 let t = 0;
 
 function render() {
+  drawRoseMask(t);
+  const img = octx.getImageData(0, 0, COLS, ROWS).data;
+
   ctx.clearRect(0, 0, W, H);
 
-  // Мягкое свечение позади розы
+  // Фоновое свечение
   const cx = W / 2, cy = H / 2;
-  const glow = ctx.createRadialGradient(cx, cy, 12, cx, cy, W * 0.46);
-  glow.addColorStop(0, "rgba(255, 45, 95, 0.25)");
+  const glow = ctx.createRadialGradient(cx, cy, 10, cx, cy, W * 0.46);
+  glow.addColorStop(0, "rgba(255, 45, 95, 0.26)");
   glow.addColorStop(0.55, "rgba(150, 12, 50, 0.10)");
   glow.addColorStop(1, "rgba(0, 0, 0, 0)");
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, W, H);
 
-  const zbuf = Array.from({ length: ROWS }, () => new Float32Array(COLS).fill(1e9));
-  const cbuf = Array.from({ length: ROWS }, () => new Array(COLS).fill(null));
-
-  const rot = t * 0.28;
-  const bloom = 0.92 + 0.08 * Math.sin(t * 0.8);
-
-  // Спиральная 3D-роза (6 колец по 6-10 лепестков с четкими краями и тенями)
-  const rings = [
-    { n: 5,  r0: 0.06, r1: 0.26, open: 0.28, w: 0.95, phase: 0.0 },
-    { n: 6,  r0: 0.14, r1: 0.42, open: 0.48, w: 0.90, phase: 0.52 },
-    { n: 7,  r0: 0.24, r1: 0.60, open: 0.72, w: 0.88, phase: 1.05 },
-    { n: 8,  r0: 0.36, r1: 0.78, open: 0.96, w: 0.85, phase: 1.62 },
-    { n: 9,  r0: 0.48, r1: 0.95, open: 1.18, w: 0.82, phase: 2.18 },
-    { n: 10, r0: 0.60, r1: 1.12, open: 1.38, w: 0.80, phase: 2.75 }
-  ];
-
-  rings.forEach((ring, ri) => {
-    for (let i = 0; i < ring.n; i++) {
-      const a0 = (i / ring.n) * Math.PI * 2 + ring.phase + rot;
-      const halfSpan = (Math.PI / ring.n) * ring.w * 1.15;
-
-      // Раздельные точки по ширине (u) и длине (v) лепестка
-      for (let ui = 0; ui < 24; ui++) {
-        const u = ui / 23; // 0..1 поперек лепестка
-        const un = u * 2 - 1; // -1..1
-        // Округленная форма края лепестка
-        const petalShape = Math.sqrt(Math.max(0, 1 - un * un * 0.92));
-
-        for (let vi = 0; vi < 20; vi++) {
-          const v = vi / 19; // 0..1 от основания к краю
-          if (v > petalShape * 0.98 + 0.02) continue;
-
-          // Загнутый наружу край лепестка
-          const curl = Math.pow(v, 2.8) * 0.28 * (0.6 + ri * 0.1);
-          const wave = Math.sin(un * 3.14 * 1.5) * 0.03 * v;
-
-          const rad = (ring.r0 + (ring.r1 - ring.r0) * v * (0.6 + 0.4 * petalShape)) * bloom;
-          const angle = a0 + un * halfSpan * (0.62 + 0.45 * v);
-
-          const x = Math.cos(angle) * rad;
-          const y = Math.sin(angle) * rad;
-          // Глубина (z): центр глубже, края лепестков ближе и загнуты
-          const z = (v * 0.45 * (1 - ring.open * 0.5)) - (ri * 0.22) - curl + wave;
-
-          const sx = Math.round(COLS / 2 + x * 36);
-          const sy = Math.round(ROWS / 2 + y * 25.5);
-
-          // Чем больше z, тем ближе к камере
-          const depth = -z;
-          if (sx >= 0 && sx < COLS && sy >= 0 && sy < ROWS && depth < zbuf[sy][sx]) {
-            zbuf[sy][sx] = depth;
-
-            // Контрастное освещение: ярко на верхних кромках, темно у основания
-            const rim = Math.pow(v, 1.85);
-            const arch = 1 - Math.abs(un) * 0.35;
-            const ringDim = 0.52 + 0.48 * (ri / (rings.length - 1));
-            const shade = Math.min(1, Math.max(0.06, (0.14 + 0.86 * rim) * arch * ringDim));
-
-            cbuf[sy][sx] = shade;
-          }
-        }
-      }
-    }
-  });
-
-  ctx.font = 'bold 5.5px "JetBrains Mono", Consolas, monospace';
+  ctx.font = 'bold 5.4px "JetBrains Mono", Consolas, monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
   for (let y = 0; y < ROWS; y++) {
     for (let x = 0; x < COLS; x++) {
-      const s = cbuf[y][x];
-      if (s === null) continue;
+      const idx = (y * COLS + x) * 4;
+      const a = img[idx + 3];
+      if (a < 25) continue;
+
+      const r = img[idx];
+      const g = img[idx + 1];
+      const b = img[idx + 2];
+
       const ch = WORD[(x + y * 3) % WORD.length];
-
-      // Насыщенный бордово-малиновый градиент с яркими розовыми кромками
-      const r = Math.min(255, Math.floor(45 + 210 * Math.pow(s, 0.85)));
-      const g = Math.min(255, Math.floor(4 + 88 * Math.pow(s, 2.3)));
-      const b = Math.min(255, Math.floor(16 + 96 * Math.pow(s, 1.8)));
-
       ctx.fillStyle = `rgb(${r},${g},${b})`;
-      ctx.fillText(ch, (x + 0.5) * CELL_W, (y + 0.5) * CELL_H);
+      ctx.fillText(ch, (x + 0.5) * CW, (y + 0.5) * CH);
     }
   }
 
-  // Яркая тёплая сердцевина бутона
-  ctx.fillStyle = "rgba(255, 220, 110, 0.95)";
+  // Яркая золотистая сердцевина бутона
+  ctx.fillStyle = "rgba(255, 225, 115, 0.95)";
   ctx.beginPath();
-  ctx.arc(cx, cy, 2.5, 0, Math.PI * 2);
+  ctx.arc(cx, cy, 2.8, 0, Math.PI * 2);
   ctx.fill();
 
-  t += 0.018;
+  t += 0.015;
   requestAnimationFrame(render);
 }
 
