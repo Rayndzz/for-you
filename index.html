@@ -176,6 +176,51 @@ function drawRoseMask(time) {
   octx.restore();
 }
 
+ function drawRoseMask(time) {
+  octx.clearRect(0, 0, COLS, ROWS);
+  octx.save();
+  octx.translate(COLS / 2, ROWS / 2);
+
+  const pulse = 1 + 0.025 * Math.sin(time * 0.9);
+  // Роза шире и круглее, как на оригинале
+  octx.scale(pulse * 1.12, pulse * 0.95);
+  octx.rotate(time * 0.14);
+
+  const total = 32; // больше лепестков — плотнее бутон
+  for (let i = total - 1; i >= 0; i--) {
+    const f = i / total;
+    const angle = i * 2.3999632;
+    const dist = 1.8 + f * 15.5;
+    const sizeX = 6.2 + f * 12.2;
+    const sizeY = 5.0 + f * 8.8;
+
+    octx.save();
+    octx.rotate(angle);
+    octx.translate(dist, 0);
+
+    const grad = octx.createRadialGradient(-sizeX * 0.2, 0, sizeX * 0.08, 0, 0, sizeX);
+    const edgeLight = Math.floor(175 + 80 * f);
+    const baseDark = Math.floor(55 + 45 * f); // светлее внутри — не будет чёрных дыр
+    grad.addColorStop(0.0, `rgb(${baseDark}, 10, 24)`);
+    grad.addColorStop(0.50, `rgb(${Math.floor(edgeLight * 0.72)}, 22, 46)`);
+    grad.addColorStop(0.85, `rgb(${edgeLight}, ${Math.floor(48 + 52 * f)}, ${Math.floor(78 + 50 * f)})`);
+    grad.addColorStop(1.0, `rgb(255, 130, 160)`);
+
+    octx.fillStyle = grad;
+    octx.beginPath();
+    octx.ellipse(0, 0, sizeX * 0.68, sizeY, 0, 0, Math.PI * 2);
+    octx.fill();
+
+    octx.strokeStyle = `rgba(255, 145, 172, ${0.55 + 0.4 * f})`;
+    octx.lineWidth = 1.1;
+    octx.stroke();
+
+    octx.restore();
+  }
+
+  octx.restore();
+}
+ 
 let t = 0;
 
 function render() {
